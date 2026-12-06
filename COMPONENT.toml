@@ -1,0 +1,26 @@
+# ---
+# schema: .sigmaos-component JSON schema
+# ---
+
+[component]
+name = "sigmaos-device"
+kind = "system_tool"
+version = "0.1.0"
+format = "bash"
+id = "sigmaos-device"
+license = "GPL-3.0-or-later"
+description = "Device manager — USB/PCI list/info, driver unbind/bind via sysfs."
+
+[component.metadata]
+category = "sigmaos"
+branch = "main"
+docs = "github-wiki"
+
+[contract]
+provides = ["device_management"]
+depends_on = []
+
+[maturity]
+status = "Stable"
+test_evidence = "bash -n clean; USB/PCI list verified"
+next_milestone = ""

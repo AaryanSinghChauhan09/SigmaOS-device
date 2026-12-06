@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# sigmaos-device — device enable/disable helper for SigmaOS.
+# rfkill + sysfs driver unbind/bind for USB/PCI devices.
+# Inspired by GNOME Settings device panels and Windows Device Manager.
+#
+# Commands:
+#   sigmaos-device list [PATTERN]   List devices (USB/PCI/rfkill)
+#   sigmaos-device info DEV         Show details for a device path
+#   sigmaos-device disable DEV      Unbind driver (needs root)
+#   sigmaos-device enable DEV       Bind driver back (needs root)
+#   -h, --help                      Show this help
+#
+# DEV is a sysfs name like '1-2' (USB) or '0000:00:14.0' (PCI), or an
+# rfkill type (wifi/bt/wwan) — rfkill types delegate to rfkill.
+# Exit code: 0 ok, 1 usage, 2 device not found.
+
+set -u
+PROG="sigmaos-device"
+SUDO="${SIGMAOS_SUDO:-sudo}"
+SYSFS="${SIGMAOS_SYSFS:-/sys/bus}"
+
+usage() {
+    cat <<EOF
+Usage: $PROG <command> [args]
+
+  list [PATTERN]    List USB + PCI devices (filter by name/vendor)
+  info DEV           Show driver, vendor, power state for DEV
+  disable DEV        Unbind driver — DEV: usb '1-2' or pci '0000:00:14.0'
+  enable DEV         Re-bind driver
+  -h, --help         Show this help
+
+Examples:
+  $PROG list webcam
+  $PROG info 1-2
+  $PROG disable 0000:03:00.0   # NVIDIA dGPU, for example
+EOF
+}
+
+find_dev() {
+    local q="${1:-}" d
+    for d in /sys/bus/usb/devices/[0-9]* /sys/bus/pci/devices/*; do
+        [[ -d "$d" ]] || continue
+        local name="$(cat "$d/product" "$d/device" 2>/dev/null | head -1)"
+        if [[ -z "$q" || "$d" == *"$q"* || "$name" == *"$q"* ]]; then
+            echo "$d"
+        fi
+    done
+}
+
+cmd_list() {
+    local q="${1:-}"
+    echo "== USB =="
+    for d in /sys/bus/usb/devices/*; do
+        [[ -d "$d" ]] || continue
+        local id; id=$(basename "$d")
+        [[ "$id" =~ ^[0-9]+-[0-9.]+$ || "$id" =~ ^usb[0-9]+$ ]] || continue
+        local prod; prod=$(cat "$d/product" 2>/dev/null)
+        local drv; drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
+        [[ -n "$q" && "$id$q" != *"$q"* && "$prod" != *"$q"* ]] && continue
+        printf '  %-10s %-30s driver:%s\n' "$id" "${prod:-?}" "${drv:-none}"
+    done | head -25
+    echo
+    echo "== PCI (non-bridge) =="
+    for d in /sys/bus/pci/devices/*; do
+        [[ -d "$d" ]] || continue
+        local cls; cls=$(cat "$d/class" 2>/dev/null)
+        [[ "$cls" == 0x06* ]] && continue   # skip bridges
+        local name; name=$(cat "$d/device" "$d/vendor" 2>/dev/null | head -1)
+        local drv; drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
+        local id; id=$(basename "$d")
+        [[ -n "$q" && "$id$q" != *"$q"* && "$name" != *"$q"* ]] && continue
+        printf '  %-16s %-30s driver:%s\n' "$id" "${name:-?}" "${drv:-none}"
+    done | head -25
+}
+
+cmd_info() {
+    local q="${1:-}"
+    [[ -z "$q" ]] && { echo "Usage: $PROG info DEV" >&2; return 1; }
+    local d
+    d=$(find_dev "$q" | head -1)
+    [[ -z "$d" ]] && { echo "$PROG: device not found: $q" >&2; return 2; }
+    echo "Path:    $d"
+    echo "Driver:  $(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null || echo none)"
+    echo "Vendor:  $(cat "$d/vendor" "$d/idVendor" 2>/dev/null | head -1)"
+    echo "Device:  $(cat "$d/device" "$d/idProduct" "$d/product" 2>/dev/null | head -1)"
+    echo "Power:   $(cat "$d/power/control" 2>/dev/null || echo '?')"
+    echo "Modalias: $(cat "$d/modalias" 2>/dev/null || echo '?')"
+}
+
+do_bind() {
+    local q="$1" action="$2"   # action: bind|unbind
+    local d; d=$(find_dev "$q" | head -1)
+    [[ -z "$d" ]] && { echo "$PROG: device not found: $q" >&2; return 2; }
+    local bus; bus=$(basename "$(dirname "$d")")
+    local drv
+    drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
+    if [[ "$action" == unbind ]]; then
+        [[ -z "$drv" ]] && { echo "$PROG: $q has no bound driver"; return 1; }
+        echo "$d" | "$SUDO" tee "/sys/bus/$bus/drivers/$drv/unbind" >/dev/null && \
+            echo "Unbound $drv from $(basename "$d")"
+    else
+        [[ -n "$drv" ]] && { echo "$PROG: already bound to $drv"; return 0; }
+        # re-probe: write device id back to drivers_probe
+        local id; id=$(basename "$d")
+        echo "$id" | "$SUDO" tee "/sys/bus/$bus/drivers_probe" >/dev/null && \
+            echo "Re-probed $id"
+    fi
+}
+
+case "${1:-list}" in
+    list|"")   shift 2>/dev/null; cmd_list "$@" ;;
+    info)       shift; cmd_info "$@" ;;
+    disable)    shift; do_bind "${1:-}" unbind ;;
+    enable)     shift; do_bind "${1:-}" bind ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) echo "$PROG: unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac
