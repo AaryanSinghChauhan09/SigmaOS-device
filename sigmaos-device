@@ -47,8 +47,46 @@ find_dev() {
     done
 }
 
+dev_json() {
+    python3 -c '
+import sys, json
+out = {"usb": [], "pci": []}
+for line in sys.stdin:
+    p = line.rstrip("\n").split("\t")
+    if len(p) < 4:
+        continue
+    out.setdefault(p[0], []).append({"id": p[1], "name": p[2], "driver": p[3]})
+print(json.dumps(out))
+'
+}
+
 cmd_list() {
-    local q="${1:-}"
+    local json=0 q=""
+    for a in "$@"; do [[ "$a" == --json ]] && json=1 || q="$a"; done
+    if (( json )); then
+        {
+        for d in /sys/bus/usb/devices/*; do
+            [[ -d "$d" ]] || continue
+            local id; id=$(basename "$d")
+            [[ "$id" =~ ^[0-9]+-[0-9.]+$ || "$id" =~ ^usb[0-9]+$ ]] || continue
+            local prod; prod=$(cat "$d/product" 2>/dev/null)
+            local drv; drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
+            [[ -n "$q" && "$id$q" != *"$q"* && "$prod" != *"$q"* ]] && continue
+            printf 'usb\t%s\t%s\t%s\n' "$id" "${prod:-?}" "${drv:-none}"
+        done
+        for d in /sys/bus/pci/devices/*; do
+            [[ -d "$d" ]] || continue
+            local cls; cls=$(cat "$d/class" 2>/dev/null)
+            [[ "$cls" == 0x06* ]] && continue
+            local name; name=$(cat "$d/device" "$d/vendor" 2>/dev/null | head -1)
+            local drv; drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)
+            local id; id=$(basename "$d")
+            [[ -n "$q" && "$id$q" != *"$q"* && "$name" != *"$q"* ]] && continue
+            printf 'pci\t%s\t%s\t%s\n' "$id" "${name:-?}" "${drv:-none}"
+        done
+        } | dev_json
+        return
+    fi
     echo "== USB =="
     for d in /sys/bus/usb/devices/*; do
         [[ -d "$d" ]] || continue
