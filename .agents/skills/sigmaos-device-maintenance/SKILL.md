@@ -1,6 +1,6 @@
 ---
 name: sigmaos-device-maintenance
-description: Maintain SigmaOS-device (sigmaos): Device manager — USB/PCI list/info, driver unbind/bind via sysfs.
+description: "Maintain SigmaOS-device (sigmaos): Device manager — USB/PCI list/info, driver unbind/bind via sysfs."
 ---
 
 # SigmaOS-device Maintenance & Parity Skill
