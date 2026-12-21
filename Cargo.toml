@@ -3,7 +3,7 @@ name = "sigmaos-device"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS component: SigmaOS-device"
+description = "Device manager â USB/PCI list/info, driver unbind/bind via sysfs."
 [[bin]]
 name = "sigmaos-device"
 path = "src/main.rs"
